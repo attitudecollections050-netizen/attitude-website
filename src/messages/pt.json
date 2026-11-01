@@ -1021,7 +1021,9 @@
     "view": "Ver",
     "switchToJin": "Mudar para JIN?",
     "switchToHaru": "Mudar para HARU?",
-    "whatsappConnect": "Fale conosco no WhatsApp"
+    "whatsappConnect": "Fale conosco no WhatsApp",
+    "viewDrip": "Ver este look",
+    "stylistTabs": "Estilistas"
   },
   "store": {
     "skip": "Pular para o conteúdo",

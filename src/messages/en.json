@@ -1015,13 +1015,15 @@
     "tryOn": "Try On",
     "mySize": "My Size?",
     "matchThis": "Match This",
-    "addToCart": "Add to Cart",
+    "addToCart": "Add to Bag",
     "pickSize": "Pick your size",
-    "added": "Added to cart ✓",
+    "added": "Added to bag ✓",
     "view": "View",
     "switchToJin": "Switch to JIN?",
     "switchToHaru": "Switch to HARU?",
-    "whatsappConnect": "Chat with us on WhatsApp"
+    "whatsappConnect": "Chat with us on WhatsApp",
+    "viewDrip": "View this drip",
+    "stylistTabs": "Stylists"
   },
   "store": {
     "skip": "Skip to content",

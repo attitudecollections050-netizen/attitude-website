@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, m, useReducedMotion } from "motion/react";
-import { AudioLines, Check, Mic, MicOff, Palette, Ruler, SendHorizontal, ShoppingBag, Shirt, Sparkles, Volume2, VolumeX, X } from "lucide-react";
+import { AudioLines, Check, Eye, Mic, MicOff, Palette, Ruler, SendHorizontal, ShoppingBag, Shirt, Sparkles, Volume2, VolumeX, X } from "lucide-react";
 import { MAX_MESSAGE_CHARS, basicReply, linkify, type AssistantReply, type ChatTurn, type ProductSuggestion } from "@/lib/assistant/shared";
 import { getConsent, browserOptedOut } from "@/lib/analytics/client";
 import { SmartImage } from "@/components/ui/SmartImage";
@@ -17,13 +17,20 @@ import { onDrip } from "@/lib/assistant/events";
 import { audienceOf } from "@/lib/catalog/free-size";
 import { WHATSAPP_HANDOFF } from "@/lib/assistant/faq";
 import { WhatsAppLink } from "@/components/ui/WhatsAppLink";
+import { parseQuery } from "@/lib/assistant/stylist";
 import { CHARACTERS, DEFAULT_LOOK, actionLine, asCharacter, sweetWord, type CharacterId, type DripAction, type ModelLook } from "@/lib/assistant/characters";
 import { RECOGNITION_LANG, VOICES, canSpeak, englishVoices, getRecognitionCtor, pickVoice, primeVoices, requestMicrophone, saveVoiceName, savedVoiceName, speak, stopSpeaking, type Recognition } from "./voice";
 
 interface Message extends ChatTurn {
   id: string;
   products?: ProductSuggestion[];
+  /** "Female 👩 / Male 👨" quick replies, and the request to repeat once answered. */
+  choices?: AssistantReply["choices"];
+  retry?: string;
 }
+type Audience = "female" | "male";
+const AUD_KEY = "ac_stylist_audience";
+const audienceFor = (c: CharacterId): Audience => (c === "haru" ? "female" : "male");
 
 // Haru and Jin each keep their own conversation (v2: older shared chats are cleared).
 const chatKey = (c: CharacterId) => `ac_mascot_chat_v2_${c}`;
@@ -100,6 +107,12 @@ export function AssistantWidget({ whatsapp = null }: { whatsapp?: string | null 
   // null = never chosen (then short announcements like "free size!" are read aloud), false = muted.
   const [voicePref, setVoicePref] = useState<boolean | null>(null);
   const [manualPick, setManualPick] = useState(false);
+  // Who the shopper is dressing, once known (a tab they picked or their "Female/Male" answer).
+  const [audience, setAudienceState] = useState<Audience | null>(null);
+  const setAudience = useCallback((a: Audience | null) => {
+    setAudienceState(a);
+    save(AUD_KEY, a);
+  }, []);
   const swapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [talking, setTalking] = useState(false);
   const [listening, setListening] = useState(false);
@@ -126,6 +139,7 @@ export function AssistantWidget({ whatsapp = null }: { whatsapp?: string | null 
       try {
         OLD_CHAT_KEYS.forEach((k) => sessionStorage.removeItem(k));
       } catch {}
+      setAudienceState(load<Audience | null>(AUD_KEY, null));
       const pref = load<boolean | null>(VOICE_KEY, null);
       setVoicePref(pref);
       setVoiceOn(Boolean(pref));
@@ -301,11 +315,15 @@ export function AssistantWidget({ whatsapp = null }: { whatsapp?: string | null 
 
 
   const send = useCallback(
-    async (raw: string, opts: { spoken?: boolean } = {}) => {
+    async (raw: string, opts: { spoken?: boolean; audience?: Audience; serverText?: string } = {}) => {
       const text = raw.trim().slice(0, MAX_MESSAGE_CHARS);
       if (!text || pending) return;
       stopSpeaking();
       const userMsg: Message = { id: uid(), role: "user", content: text };
+      // What the server reads as the request (e.g. the original "brown cream 100k" after the shopper taps "Female").
+      const asked = (opts.serverText ?? text).slice(0, MAX_MESSAGE_CHARS);
+      // Shopping requests always go to the stylist search (it works even without the AI).
+      const shopping = parseQuery(asked).isShopping;
       // The reply belongs to whoever was asked, even if the shopper switches mascots meanwhile.
       const who = character;
       const next = [...messages, userMsg];
@@ -322,20 +340,22 @@ export function AssistantWidget({ whatsapp = null }: { whatsapp?: string | null 
       };
 
       let result: AssistantReply;
-      if (mode === "basic") {
+      if (mode === "basic" && !shopping) {
         await new Promise((r) => setTimeout(r, 450));
         result = answerBasic();
       } else {
         try {
+          const history = next.filter((m) => m.id !== "welcome").map(({ role, content }) => ({ role, content }));
+          history[history.length - 1] = { role: "user", content: asked };
           const res = await fetch("/api/assistant", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ character: who, messages: next.filter((m) => m.id !== "welcome").map(({ role, content }) => ({ role, content })) }),
+            body: JSON.stringify({ character: who, audience: opts.audience ?? audience, messages: history }),
           });
           const data = (await res.json().catch(() => ({}))) as Partial<AssistantReply> & { offline?: boolean; error?: string };
           if (res.ok && typeof data.reply === "string") {
-            setMode("ai");
-            result = { reply: data.reply, products: data.products ?? [], action: data.action ?? null };
+            if (!shopping || mode !== "basic") setMode("ai");
+            result = { reply: data.reply, products: data.products ?? [], action: data.action ?? null, character: data.character, choices: data.choices };
           } else if (data.offline) {
             result = answerBasic();
           } else {
@@ -345,15 +365,48 @@ export function AssistantWidget({ whatsapp = null }: { whatsapp?: string | null 
           result = answerBasic();
         }
       }
-      setChat(who, (prev) => [...prev, { id: uid(), role: "assistant", content: result.reply, products: result.products }]);
+      const replyMsg: Message = { id: uid(), role: "assistant", content: result.reply, products: result.products, choices: result.choices, retry: result.choices?.length ? asked : undefined };
+      const answeredBy = result.character ?? who;
+      if (answeredBy !== who) {
+        // Haru handles female drips, Jin male: the request and the answer move to the right tab.
+        setChat(who, (prev) => prev.filter((m) => m.id !== userMsg.id));
+        setChat(answeredBy, (prev) => [...prev, userMsg, replyMsg]);
+        setManualPick(true);
+        autoSwitch(answeredBy, true);
+      } else {
+        setChat(who, (prev) => [...prev, replyMsg]);
+      }
+      if (result.character && result.products.length) setAudience(audienceFor(result.character));
       setPending(false);
       const act = result.action ?? (result.products.length ? "strut" : "pose");
       // Now and then the mascot adds a sweet thank-you in her speech bubble.
       const sweet = act !== "think" && act !== "roast" && Math.random() < 0.3 ? sweetWord(who, Date.now()) : null;
       perform(act, sweet, result.products.slice(0, 2).map((p) => p.image));
-      if (speakReply) say(result.reply, who);
+      if (speakReply) say(result.reply, answeredBy);
     },
-    [messages, mode, pending, say, voiceOn, character, perform, setChat],
+    [messages, mode, pending, say, voiceOn, character, perform, setChat, audience, setAudience, autoSwitch],
+  );
+
+  /** The shopper answered "Female or Male?": remember it and run their request with the right stylist. */
+  const choose = useCallback(
+    (value: Audience, label: string, retry?: string) => {
+      setAudience(value);
+      void send(label, { audience: value, serverText: retry ?? label });
+    },
+    [send, setAudience],
+  );
+
+  /** Top tabs: HARU 👩 (female drips) | JIN 👨 (male drips). */
+  const pickTab = useCallback(
+    (c: CharacterId) => {
+      if (c === character) return;
+      setCharacter(c);
+      setManualPick(true);
+      setAudience(audienceFor(c));
+      perform("wave", c === "jin" ? "Yo, I'm Jin! 😎 Let's get your male drip right 🔥" : "Hi I'm Haru! 💖 Let's find your slay fit, sis!");
+      if (voiceOn) speak(c === "jin" ? "Yo, I'm Jin! Let's find your fit." : "Hi I'm Haru! Let's find your fit, sis!", { onStart: () => setTalking(true), onEnd: () => setTalking(false) }, c);
+    },
+    [character, perform, setAudience, voiceOn],
   );
 
   const toggleMic = async () => {
@@ -507,6 +560,27 @@ export function AssistantWidget({ whatsapp = null }: { whatsapp?: string | null 
                 <X className="size-5" />
               </button>
             </header>
+            <div role="tablist" aria-label={t("stylistTabs")} className="grid shrink-0 grid-cols-2 gap-1 border-b border-[#FFD1E8] bg-white p-1" data-testid="stylist-tabs">
+              {(["haru", "jin"] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  role="tab"
+                  aria-selected={character === c}
+                  onClick={() => pickTab(c)}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 rounded-xl py-1.5 text-xs font-extrabold tracking-wide transition",
+                    character === c ? (c === "haru" ? "bg-[#FFB6D9] text-plum shadow-sm" : "bg-[#E94E8A] text-white shadow-sm") : "text-muted hover:bg-pale",
+                  )}
+                  data-testid={`tab-${c}`}
+                >
+                  <span className="size-6 rounded-full bg-white p-px">
+                    <DripBaby variant="head" character={c} className="size-full" />
+                  </span>
+                  {c === "haru" ? "HARU 👩" : "JIN 👨"}
+                </button>
+              ))}
+            </div>
             {voicePicker && (
               <div className="border-b border-line bg-white px-3 py-3" role="group" aria-label={t("chooseVoice")}>
                 <p className="px-1 text-xs font-semibold">{t("pickVoice")} <span className="font-normal text-muted">{t("englishVoices")}</span></p>
@@ -540,27 +614,7 @@ export function AssistantWidget({ whatsapp = null }: { whatsapp?: string | null 
             <div className="relative shrink-0">
               {/* Switch mascot, model look and voice controls sit on the stage, so the full name fits in the header. */}
               <div className={cn("absolute right-1.5 top-1.5 z-10 flex items-center gap-0.5 rounded-2xl px-1 py-0.5 backdrop-blur", character === "haru" ? "bg-white/50 text-plum" : "bg-black/20 text-white")}>
-              {(() => {
-                const other: CharacterId = character === "haru" ? "jin" : "haru";
-                return (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCharacter(other);
-                      setManualPick(true);
-                      perform("wave", other === "jin" ? "Yo, I'm Jin! 😎 Haru sent me — let's find your fit." : "Hi I'm Haru! 💖 I'm back, cutie!");
-                      if (voiceOn) speak(other === "jin" ? "Yo, I'm Jin! Let's find your fit." : "Hi I'm Haru! I'm back, cutie!", { onStart: () => setTalking(true), onEnd: () => setTalking(false) }, other);
-                    }}
-                    className="flex shrink-0 flex-col items-center gap-0.5 rounded-xl px-1 py-0.5 transition hover:bg-white/20"
-                    data-testid={`switch-to-${other}`}
-                  >
-                    <span className="size-8 rounded-full bg-white p-px opacity-90">
-                      <DripBaby variant="head" character={other} className="size-full" />
-                    </span>
-                    <span className="whitespace-nowrap text-[0.58rem] font-bold leading-none">{other === "jin" ? t("switchToJin") : t("switchToHaru")}</span>
-                  </button>
-                );
-              })()}
+
               <button
                 type="button"
                 onClick={() => setCustomize((v) => !v)}
@@ -623,6 +677,7 @@ export function AssistantWidget({ whatsapp = null }: { whatsapp?: string | null 
                   character={character}
                   look={looks[character]}
                   onListen={speechSupported ? () => say(msg.content) : undefined}
+                  onChoose={(value, label) => choose(value, label, msg.retry)}
                   onTryOn={(p) => perform("try_on", null, [p.image])}
                   onSize={(p) => {
                     perform("measure");
@@ -718,8 +773,10 @@ function MessageBubble({
   onTryOn,
   onSize,
   onMatch,
+  onChoose,
 }: {
   msg: Message;
+  onChoose?: (value: Audience, label: string) => void;
   whatsapp: string | null;
   character: CharacterId;
   look: ModelLook;
@@ -756,6 +813,21 @@ function MessageBubble({
                 {t("whatsappConnect")}
               </Link>
             )}
+          </div>
+        )}
+        {!mine && msg.choices && msg.choices.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5" data-testid="who-for">
+            {msg.choices.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                onClick={() => onChoose?.(c.value, c.label)}
+                className={cn("rounded-full px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:brightness-110", c.value === "female" ? "bg-gradient-to-r from-[#FF9CCB] to-[#E5609F]" : "bg-gradient-to-r from-[#E94E8A] to-[#8E1B54]")}
+                data-testid={`choose-${c.value}`}
+              >
+                {c.label}
+              </button>
+            ))}
           </div>
         )}
         {!mine && msg.products && msg.products.length > 0 && (
@@ -806,6 +878,9 @@ function ProductCard({ p, onTryOn, onSize, onMatch }: { p: ProductSuggestion; on
           </div>
         </Link>
         <div className="grid grid-cols-2 gap-1 p-1.5 pt-0">
+          <Link href={p.href} className={cn(btn, "col-span-2 bg-plum py-2 text-[0.68rem] text-white hover:bg-black")} data-testid="view-drip">
+            <Eye className="size-3" aria-hidden /> {t("viewDrip")}
+          </Link>
           <button type="button" onClick={() => onTryOn(p)} className={cn(btn, "bg-[#FFE3F1] text-[#C2185B] hover:bg-[#FFD1E8]")}>
             <Sparkles className="size-3" aria-hidden /> {t("tryOn")}
           </button>

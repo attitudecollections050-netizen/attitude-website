@@ -15,8 +15,13 @@ describe("Haru — basic mode", () => {
     expect(basicReply("how much is delivery to Abuja")).not.toMatch(/₦\d/);
     expect(basicReply("can I return this")).toContain("(/returns-policy)");
     expect(basicReply("I want to talk to a human")).toContain("(/contact)");
-    expect(basicReply("I'm looking for a pink dress")).toContain("/search?q=pink%20dress");
-    expect(basicReply("asdfgh")).toMatch(/didn't quite catch/);
+    // Never searches the whole sentence (that found nothing); asks for colour + budget instead.
+    expect(basicReply("I'm looking for a pink dress")).not.toContain("/search?q=");
+    expect(basicReply("I'm looking for a pink dress")).toMatch(/colour.*budget/);
+    // Not understood ≠ WhatsApp hand-off (only when a search finds zero products).
+    expect(basicReply("asdfgh")).not.toMatch(/WhatsApp/);
+    expect(basicReply("asdfgh")).toMatch(/colour, budget/);
+    expect(basicReply("asdfgh", 1, "jin")).toMatch(/bro/);
   });
 });
 

@@ -1021,7 +1021,9 @@
     "view": "عرض",
     "switchToJin": "التبديل إلى JIN؟",
     "switchToHaru": "التبديل إلى HARU؟",
-    "whatsappConnect": "تحدث معنا عبر واتساب"
+    "whatsappConnect": "تحدث معنا عبر واتساب",
+    "viewDrip": "شاهد هذا اللوك",
+    "stylistTabs": "المنسّقون"
   },
   "store": {
     "skip": "الانتقال إلى المحتوى",

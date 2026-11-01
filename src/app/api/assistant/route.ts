@@ -4,7 +4,9 @@ import { z } from "zod";
 import { isSupabaseConfigured } from "@/lib/env";
 import { rateLimit } from "@/lib/rate-limit";
 import { fixIdentity, persona } from "@/lib/assistant/persona";
-import { productDetails, searchProducts, storeKnowledge } from "@/lib/assistant/knowledge";
+import { productDetails, searchProducts, storeKnowledge, stylistSearch } from "@/lib/assistant/knowledge";
+import { parseQuery, stylistLine, WHO_IS_IT_FOR } from "@/lib/assistant/stylist";
+import type { CharacterId } from "@/lib/assistant/characters";
 import { parseAction } from "@/lib/assistant/characters";
 import { MAX_HISTORY, MAX_MESSAGE_CHARS, type AssistantReply, type ProductSuggestion } from "@/lib/assistant/shared";
 
@@ -17,6 +19,8 @@ const bodySchema = z.object({
     .min(1)
     .max(MAX_HISTORY * 2),
   character: z.preprocess((v) => (v === "guy" ? "jin" : v === "queen" ? "haru" : v), z.enum(["haru", "jin"]).default("haru")),
+  /** Who the shopper is dressing, once known (they chose a tab or answered "Female or Male?"). */
+  audience: z.enum(["female", "male"]).nullish(),
 });
 
 const detailsInput = z.object({ slug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).max(140) });
@@ -62,7 +66,6 @@ const tools: Anthropic.Beta.BetaTool[] = [
  * Anthropic API key is configured so the widget can switch to basic mode.
  */
 export async function POST(request: NextRequest) {
-  if (!process.env.ANTHROPIC_API_KEY) return NextResponse.json({ offline: true }, { status: 503 });
   if (!(await rateLimit("assistant", 30, 600))) {
     return NextResponse.json({ error: "Whoa, you're typing faster than my beats! 🎧 Give me a minute and try again." }, { status: 429 });
   }
@@ -78,6 +81,37 @@ export async function POST(request: NextRequest) {
   let history = parsed.data.messages.slice(-MAX_HISTORY).map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) }));
   while (history.length && history[0].role !== "user") history = history.slice(1);
   if (!history.length || history[history.length - 1].role !== "user") return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+
+  // Smart stylist: a shopping message ("carnival brown cream 100k", "black/white male 100k") is
+  // answered straight from the shop with filters (colour, budget, item), never by searching the
+  // sentence. Haru answers for female, Jin for male; if we can't tell, we ask.
+  const style = parseQuery(history[history.length - 1].content);
+  if (style.isShopping && isSupabaseConfigured()) {
+    const gender = style.gender ?? parsed.data.audience ?? null;
+    if (!gender) {
+      return NextResponse.json<AssistantReply>({
+        reply: WHO_IS_IT_FOR,
+        products: [],
+        action: "think",
+        character: parsed.data.character,
+        choices: [{ label: "Female 👩", value: "female" }, { label: "Male 👨", value: "male" }],
+      });
+    }
+    const stylist: CharacterId = gender === "female" ? "haru" : "jin";
+    try {
+      const { products: found, relaxed } = await stylistSearch(style, stylist, 3);
+      return NextResponse.json<AssistantReply>({
+        reply: stylistLine({ ...style, gender }, found.length, relaxed),
+        products: found,
+        action: found.length ? (stylist === "haru" ? "strut" : "fire") : "think",
+        character: stylist,
+      });
+    } catch (e) {
+      console.error("[assistant] stylist search failed:", (e as Error).message);
+      // fall through to the normal chat below
+    }
+  }
+  if (!process.env.ANTHROPIC_API_KEY) return NextResponse.json({ offline: true }, { status: 503 });
 
   const character = parsed.data.character;
   const knowledge = isSupabaseConfigured() ? await storeKnowledge(character).catch(() => "Store facts are temporarily unavailable.") : "Store facts are not available yet.";
@@ -137,7 +171,13 @@ export async function POST(request: NextRequest) {
           continue;
         }
         try {
-          const found = await searchProducts({ query: input.data.query, maxPriceNaira: input.data.max_price_naira, onSale: input.data.on_sale, inStockOnly: input.data.in_stock_only }, character);
+          // Filters only: a long query ("drip for carnival brown cream") becomes colour/budget/item filters.
+          const q = input.data.query?.trim() ?? "";
+          const f = parseQuery(q);
+          const useFilters = f.colors.length > 0 || f.item !== null || q.split(/\s+/).length > 2;
+          const found = useFilters
+            ? (await stylistSearch({ colors: f.colors, maxPrice: input.data.max_price_naira ?? f.maxPrice, item: f.item }, character, 4)).products
+            : await searchProducts({ query: q || null, maxPriceNaira: input.data.max_price_naira, onSale: input.data.on_sale, inStockOnly: input.data.in_stock_only }, character);
           products.push(...found);
           results.push({ type: "tool_result", tool_use_id: call.id, content: found.length ? JSON.stringify(found.map((p) => ({ name: p.name, slug: p.slug, link: p.href, price: p.price, was_price: p.wasPrice, in_stock: p.inStock, sizes: p.variants?.map((v) => v.label) }))) : "No matching products found." });
         } catch (e) {

@@ -1021,7 +1021,9 @@
     "view": "보기",
     "switchToJin": "JIN으로 바꿀까요?",
     "switchToHaru": "HARU로 바꿀까요?",
-    "whatsappConnect": "WhatsApp으로 대화하기"
+    "whatsappConnect": "WhatsApp으로 대화하기",
+    "viewDrip": "이 룩 보기",
+    "stylistTabs": "스타일리스트"
   },
   "store": {
     "skip": "본문으로 건너뛰기",

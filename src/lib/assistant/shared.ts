@@ -31,6 +31,10 @@ export interface AssistantReply {
   products: ProductSuggestion[];
   /** Animation for the character to play (see characters.ts). */
   action?: DripAction | null;
+  /** The stylist who answered (Haru = female, Jin = male); the chat switches tab to them. */
+  character?: CharacterId;
+  /** Quick-reply buttons, e.g. Female 👩 / Male 👨 when we can't tell who the drip is for. */
+  choices?: { label: string; value: "female" | "male" }[];
 }
 
 /** Clean, family-friendly jokes used by basic mode (no AI key needed). */
@@ -112,8 +116,9 @@ export function basicReply(input: string, seed = Date.now(), character: Characte
   if (/contact|phone|email|whatsapp|human|talk to/.test(t)) return "You can reach the Attitude Collections team on our [Contact page](/contact). 💌";
   if (/size|fit/.test(t)) return `${STORE_FAQ.size} 📏`;
   if (/feedback|review|complain/.test(t)) return "I'd love to hear it! Share your experience with hearts on our [Feedback page](/feedback). 💗";
-  const shop = t.match(/(?:find|looking for|want|need|show me|buy)\s+(?:a |an |some )?(.{2,40})/);
-  if (shop) return `Ooh, let's find it! 🛍️ Here are results for “${shop[1].replace(/[?.!]+$/, "")}”: [search the shop](/search?q=${encodeURIComponent(shop[1].replace(/[?.!]+$/, ""))})`;
+  // Never search the whole sentence (it finds nothing): shopping messages go to the stylist
+  // search with filters; this is only the backup when that can't be reached.
+  if (/(?:find|looking for|want|need|show me|buy)\s/.test(t)) return `Let's find your drip! 🛍️ Tell me the colour, your budget and who it's for, like “brown & cream female 100k”, or browse [the whole shop](/shop).`;
   if (/who are you|what('s| is) your name|are you (haru|jin)|your name/.test(t))
     return jin
       ? "I am Jin! 😎 DJ ATTITUDE mini JIN, your fit buddy for the Attitude men's collection. I'm not Haru — she's my teammate for the women's side."
@@ -122,6 +127,8 @@ export function basicReply(input: string, seed = Date.now(), character: Characte
     return jin
       ? "I am Jin! 😎 I can find your fit from the men's collection, help with sizes, explain delivery and returns, or tell you a joke. What are we shopping for today, fam?"
       : "I am Haru! 💖 I can find your fit from the women's collection, help with sizes, explain delivery and returns, or tell you a joke. What are we shopping for today, cutie?";
-  if (/men|women|bag|shoe|sneaker|dress|shirt|top|jean/.test(t)) return `Let's shop! 🛍️ Try [this search](/search?q=${encodeURIComponent(input.slice(0, 40))}) or browse [the whole shop](/shop).`;
-  return `Aigoo, I didn't quite catch that 🙈 ${STORE_FAQ.fallback}`;
+  if (/men|women|bag|shoe|sneaker|dress|shirt|top|jean/.test(t)) return `Let's shop! 🛍️ Tell me the colour and your budget, like “black & white 100k”, or browse [the whole shop](/shop).`;
+  return jin
+    ? "Tell me what you're looking for, bro: colour, budget and the vibe (e.g. “black & white male 100k”) and I'll pull up the drips 🔥"
+    : "Tell me what you're looking for, sis: colour, budget and the occasion (e.g. “carnival brown & cream 100k”) and I'll pull up the drips 💖";
 }

@@ -7,6 +7,7 @@ import type { ProductSuggestion } from "./shared";
 import { STORE_FAQ } from "./faq";
 import { CHARACTERS, type CharacterId } from "./characters";
 import { collectionFor, ownerOf } from "./collections";
+import { colorSearchTerms, type StyleQuery } from "./stylist";
 
 const POLICY_PAGES = ["about", "faq", "shipping-policy", "returns-policy", "size-guide"];
 const PAGE_LIMIT = 3000;
@@ -49,7 +50,7 @@ Contact details published by the store: ${contact.length ? contact.join(" · ") 
 - Size: ${STORE_FAQ.size}
 - Delivery: ${STORE_FAQ.delivery}
 - Payment: ${STORE_FAQ.payment}
-- If you can't answer something from these facts, say exactly: "${STORE_FAQ.fallback}" (the chat then shows a WhatsApp button).
+- Only for a store question (order problem, custom request, something these facts don't cover) that you truly can't answer, say exactly: "${STORE_FAQ.fallback}" (the chat then shows a WhatsApp button). Never use it for shopping requests: search instead, and use it only if the search found zero products.
 
 # Useful pages
 /shop (all products), /search?q=..., /collections, /cart, /checkout, /track-order (needs order number + email), /contact, /faq, /feedback (rate us with hearts), /account, /shipping-policy, /returns-policy, /privacy-policy, /terms.
@@ -189,4 +190,67 @@ async function variantOptions(productIds: string[]) {
     out.set(v.product_id, list);
   }
   return out;
+}
+
+/**
+ * Smart stylist search: the collection's products filtered by colour, budget and item type —
+ * never by the shopper's sentence. If nothing matches everything, it relaxes step by step
+ * (item type → colours → budget) and says which, so the shopper always sees real options
+ * unless the shop truly has nothing.
+ */
+export async function stylistSearch(
+  q: Pick<StyleQuery, "colors" | "maxPrice" | "item">,
+  character: CharacterId,
+  limit = 3,
+): Promise<{ products: ProductSuggestion[]; relaxed: "none" | "colors" | "budget" | "all" }> {
+  const scope = collectionFor(character, await getCategoryTree()).map((c) => c.id);
+  if (!scope.length) return { products: [], relaxed: "all" };
+  type Row = { id: string; slug: string; name: string; price: number; sale_price: number | null; image_url: string | null; in_stock: boolean; color_hits: number };
+  const run = async (colors: string[], maxPrice: number | null, item: string | null) => {
+    const { data, error } = await createPublicClient().rpc("stylist_search", {
+      p_category_ids: scope,
+      p_colors: colors.length ? colorSearchTerms(colors) : null,
+      p_max_price: maxPrice ? Math.round(maxPrice * 100) : null,
+      p_item: item,
+      p_limit: limit,
+    });
+    if (error) throw new Error(error.message);
+    return (data ?? []) as Row[];
+  };
+  const steps: [string[], number | null, string | null, "none" | "colors" | "budget" | "all"][] = [
+    [q.colors, q.maxPrice, q.item, "none"],
+    [q.colors, q.maxPrice, null, "none"],
+    [[], q.maxPrice, null, "colors"],
+    [q.colors, null, null, "budget"],
+  ];
+  let rows: Row[] = [];
+  let relaxed: "none" | "colors" | "budget" | "all" = "all";
+  const tried = new Set<string>();
+  for (const [colors, max, item, label] of steps) {
+    const key = JSON.stringify([colors, max, item]);
+    if (tried.has(key) || (label === "colors" && !q.colors.length) || (label === "budget" && (!q.maxPrice || !q.colors.length))) continue;
+    tried.add(key);
+    rows = await run(colors, max, item);
+    if (rows.length) {
+      relaxed = label;
+      break;
+    }
+  }
+  // A colour/budget filter that matched only partly (e.g. black but not white) still counts as a match.
+  const variants = await variantOptions(rows.map((r) => r.id));
+  return {
+    relaxed: rows.length ? relaxed : "all",
+    products: rows.map((p) => ({
+      slug: p.slug,
+      variants: variants.get(p.id) ?? [],
+      name: p.name,
+      href: `/products/${p.slug}`,
+      price: formatMoney(p.sale_price ?? p.price, "NGN"),
+      wasPrice: p.sale_price ? formatMoney(p.price, "NGN") : null,
+      priceMinor: p.sale_price ?? p.price,
+      wasPriceMinor: p.sale_price ? p.price : null,
+      image: p.image_url,
+      inStock: p.in_stock,
+    })),
+  };
 }
