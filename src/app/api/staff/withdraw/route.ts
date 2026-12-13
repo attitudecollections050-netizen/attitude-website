@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { z } from "zod";
+import { schedulePushDispatch } from "@/lib/push";
 import { MIN_WITHDRAWAL, PaymentError, requestWithdrawal } from "@/lib/staff-payments";
 
 const body = z.object({
@@ -26,6 +27,7 @@ export async function POST(request: NextRequest) {
     const r = await requestWithdrawal(parsed.data.amount);
     revalidatePath("/staff/earnings");
     revalidatePath("/admin/staff");
+    schedulePushDispatch(); // 💜 Payment Request to the owner's phone/laptop
     return NextResponse.json({ ok: true, payment_id: r.paymentId, amount: r.amount, total_withdrawn: r.totalWithdrawn, pending_amount: r.pendingAmount, balance_left: r.balanceLeft });
   } catch (e) {
     const err = e instanceof PaymentError ? e : new PaymentError("Something went wrong.", 500);

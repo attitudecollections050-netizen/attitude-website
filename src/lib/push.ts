@@ -44,8 +44,8 @@ export type AlertType = (typeof ALERT_TYPES)[number];
 type SubRow = { id: string; user_id: string; subscription_json: webpush.PushSubscription; last_active_at: string; alert_types: string[] | null };
 
 /** Devices not used on the site (while signed in) for this long get no pushes and are removed. */
-export const INACTIVE_DAYS = 30;
-export const MAX_DEVICES = 3;
+export const INACTIVE_DAYS = 180;
+export const MAX_DEVICES = 5;
 /** httpOnly cookie naming this browser's push device, so logging out can remove it. */
 export const DEVICE_COOKIE = "ac_push_device";
 
@@ -60,7 +60,7 @@ export async function sendPushToUsers(userIds: string[], msg: PushMessage, type?
   const { data } = await svc.from("push_subscriptions").select("id, user_id, subscription_json, last_active_at, alert_types").in("user_id", [...new Set(userIds)]);
   const cutoff = Date.now() - INACTIVE_DAYS * 86_400_000;
   const all = (data ?? []) as SubRow[];
-  // Auto cleanup: a device nobody has used for 30 days stops getting pushes.
+  // Auto cleanup: a device nobody has used for 6 months stops getting pushes.
   const stale = all.filter((s) => new Date(s.last_active_at).getTime() < cutoff).map((s) => s.id);
   if (stale.length) await svc.from("push_subscriptions").delete().in("id", stale);
   const subs = all.filter((s) => !stale.includes(s.id) && (!type || (s.alert_types ?? [...ALERT_TYPES]).includes(type)));
@@ -122,8 +122,8 @@ export async function dispatchPendingPushes(): Promise<number> {
       body: a.message,
       url: a.link ?? "/admin/notifications",
       tag: `alert-${a.id}`,
-      icon: a.category === "payments" ? "/icons/icon-192.png" : "/mascots/girl-face.png",
-      sound: a.kind === "payment_received" ? "payment" : "default",
+      icon: a.kind === "withdrawal_request" ? "/mascots/boy-face.png" : a.category === "payments" ? "/icons/icon-192.png" : "/mascots/girl-face.png",
+      sound: a.kind === "payment_received" || a.kind === "big_order" ? "payment" : "default",
     }, a.category);
     n += r.sent;
   }

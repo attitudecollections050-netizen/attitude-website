@@ -43,6 +43,9 @@ export async function POST(request: NextRequest) {
   const svc = createServiceClient();
   // A browser belongs to whoever enabled push on it last.
   await svc.from("push_subscriptions").delete().eq("endpoint", parsed.data.endpoint);
+  // A browser has only one live subscription: older rows from this same browser are dead
+  // endpoints that would otherwise fill the device slots (and block the person's other devices).
+  if (ua) await svc.from("push_subscriptions").delete().eq("user_id", t.user.id).eq("user_agent", ua);
   const { data, error } = await svc
     .from("push_subscriptions")
     .insert({

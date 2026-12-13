@@ -110,6 +110,33 @@ run("database: business alerts (orders, payments, transfers, low stock) + per-de
     expect((await alerts()).length).toBe(c2);
   });
 
+  it("🏆 an order of ₦200,000+ gets its own alert (NGN only)", async () => {
+    const before = (await alerts()).length;
+    await newOrder("Small Spender", 19999900);
+    expect((await alerts()).filter((a) => a.kind === "big_order").length).toBe(0);
+    const o = await newOrder("Big Spender", 25000000);
+    const big = (await alerts()).find((a) => a.kind === "big_order");
+    expect(big).toEqual({ kind: "big_order", category: "orders", title: "🏆 ₦200k+ Order!", message: `${o.order_number} - ₦250,000 - Big Spender broke ₦200,000! Tap to view.`, link: `/admin/orders/${o.id}` });
+    expect((await alerts()).length).toBe(before + 3); // 2 × New Order + 1 × big order
+  });
+
+  it("💜 a staff payment request and 🆕 a product added by staff alert the owner (owner's own products don't)", async () => {
+    await db.query(`insert into staff_payments (staff_id, amount, type, status, bank_name, account_number) values ($1, 5000, 'withdrawal', 'pending', 'GTBank', '0123456789')`, [staff]);
+    expect(await latest()).toEqual({ kind: "withdrawal_request", category: "payments", title: "💜 Payment Request: ₦5,000", message: "Ada is asking to be paid ₦5,000 to GTBank · 0123456789. Tap to review.", link: "/admin/staff" });
+    const count = (await alerts()).length;
+    await db.query(`insert into staff_payments (staff_id, amount, type, status, confirmed_at) values ($1, 25, 'bonus', 'confirmed', now())`, [staff]);
+    expect((await alerts()).length).toBe(count); // bonuses aren't requests
+    const cat = (await db.query(`select id from categories limit 1`)).rows[0].id;
+    const add = (who: string, slug: string) =>
+      as(db, user(who), () => db.query(`insert into products (name, slug, description, category_id, price, status) values ('Lilac Two-Piece', $1, '', $2, 100000, 'draft') returning id`, [slug, cat]));
+    const p = (await add(staff, "alert-staff-product")).rows[0].id;
+    expect(await latest()).toMatchObject({ kind: "product_added", category: "staff_work", title: "🆕 Product Added", link: `/admin/products/${p}` });
+    expect((await latest()).message).toMatch(/added “Lilac Two-Piece”/);
+    const c2 = (await alerts()).length;
+    await add(owner, "alert-owner-product");
+    expect((await alerts()).length).toBe(c2);
+  });
+
   it("only the owner can read alerts; nobody can write them", async () => {
     expect((await as(db, user(owner), () => db.query(`select * from admin_alerts`))).rowCount).toBeGreaterThan(5);
     expect((await as(db, user(staff), () => db.query(`select * from admin_alerts`))).rowCount).toBe(0);
