@@ -63,7 +63,7 @@ export function usePush() {
         if (!alive) return;
         setPerm(Notification.permission);
         if (!sub) return setSubscribed(false);
-        // Keep this device active (30-day rule). If it was revoked or logged out, drop the
+        // Keep this device active (6-month rule). If it was revoked or logged out, drop the
         // browser's subscription too — a revoked device is never added back by itself.
         const t = await touch(sub);
         if (!alive) return;
@@ -91,7 +91,7 @@ export function usePush() {
     try {
       setDeviceId(await save(sub));
     } catch (e) {
-      await sub.unsubscribe().catch(() => {}); // e.g. already 3 devices
+      await sub.unsubscribe().catch(() => {}); // e.g. already 5 devices
       throw e;
     }
     setSubscribed(true);
@@ -153,7 +153,7 @@ export function PushControls({ who }: { who: "admin" | "staff" }) {
           <p className="font-display text-lg font-semibold text-[#C2185B]">Push notifications on this phone or laptop</p>
           <p className="mt-0.5 text-sm text-black/60">
             {who === "admin"
-              ? "Get new orders, payments (received / failed / bank transfers), low stock and staff work on your phone, even when the site is closed. Turn it on once on each device."
+              ? "Get new orders, ₦200k+ orders, payments, bank transfers, staff payment requests, products added, customer messages and issues, new customers, low stock and staff work on your phone or computer, even when the site is closed. Turn it on once on each device (phone, laptop, PC)."
               : "Get Haru's messages (ratings, bonuses) even when the site is closed. Turn it on once on each device."}
           </p>
         </div>
@@ -186,7 +186,7 @@ export function PushControls({ who }: { who: "admin" | "staff" }) {
             className="inline-flex items-center gap-1.5 rounded-full bg-[#E94E8A] px-5 py-2.5 text-sm font-bold text-white shadow-[4px_4px_0_#9D174D] disabled:opacity-50"
             data-testid="push-enable"
           >
-            <BellRing className="size-4" aria-hidden /> {busy === "enable" ? "Turning on…" : "Enable Push Notifications"}
+            <BellRing className="size-4" aria-hidden /> {busy === "enable" ? "Turning on…" : "Enable AI Notifications"}
           </button>
         )}
       </div>
@@ -197,10 +197,11 @@ export function PushControls({ who }: { who: "admin" | "staff" }) {
 }
 
 const ALERTS = [
-  { key: "staff_work", label: "Staff work" },
-  { key: "orders", label: "New Orders" },
-  { key: "payments", label: "Payments (Received / Failed)" },
+  { key: "staff_work", label: "Staff work + products added" },
+  { key: "orders", label: "New Orders (+ ₦200k orders)" },
+  { key: "payments", label: "Payments, bank transfers, payment requests, sales milestones" },
   { key: "low_stock", label: "Low stock" },
+  { key: "customers", label: "Customers: messages, issues, feedback, sign-ups" },
 ] as const;
 type AlertKey = (typeof ALERTS)[number]["key"];
 
@@ -278,7 +279,7 @@ function MyDevices({ who, currentId, refreshKey, onRevokedCurrent }: { who: "adm
         <LogoutAllButton />
       </div>
       {who === "admin" && <p className="mt-1 text-xs text-black/55">Tick what each device should get. Payments ring with a louder “ka-ching” and stay on screen until you tap.</p>}
-      <p className="mt-1 text-xs text-black/55">Don&apos;t recognise one? Revoke it. Logging out on a device also stops its push. Devices not used for 30 days stop automatically. Up to 3 devices.</p>
+      <p className="mt-1 text-xs text-black/55">Don&apos;t recognise one? Revoke it. Logging out on a device also stops its push. Devices not opened on the site for 6 months stop automatically. Up to 5 devices.</p>
       {error && <p className="mt-2 text-sm text-danger" role="alert">{error}</p>}
       {devices === null ? (
         <p className="mt-3 text-sm text-black/50">Loading…</p>

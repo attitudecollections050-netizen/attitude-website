@@ -207,14 +207,16 @@ run("database: staff work ratings, auto ₦25 bonus/penalty and Haru notificatio
     expect((await as(db, user(owner), () => db.query(`select endpoint, device_name from push_subscriptions`))).rows).toEqual([{ endpoint: "https://push.example.com/owner-phone", device_name: "Chrome on Android phone" }]);
     // Nobody can change a device row directly (activity is recorded by the server)
     expect((await as(db, user(owner), () => db.query(`update push_subscriptions set last_active_at = now() returning id`))).rowCount).toBe(0);
-    // Max 3 devices per person — the 4th is refused by the database itself
+    // Max 5 devices per person — the 6th is refused by the database itself
     await ins(owner, "https://push.example.com/owner-laptop");
+    await ins(owner, "https://push.example.com/owner-pc");
+    await ins(owner, "https://push.example.com/owner-tablet");
     await ins(owner, "https://push.example.com/friends-phone");
     await expect(ins(owner, "https://push.example.com/fourth")).rejects.toThrow(/too_many_devices/);
     // Revoke one → room for another
     expect((await as(db, user(owner), () => db.query(`delete from push_subscriptions where endpoint like '%friends-phone' returning id`))).rowCount).toBe(1);
     await ins(owner, "https://push.example.com/fourth");
-    expect((await db.query(`select count(*)::int c from push_subscriptions where user_id = $1`, [owner])).rows[0].c).toBe(3);
+    expect((await db.query(`select count(*)::int c from push_subscriptions where user_id = $1`, [owner])).rows[0].c).toBe(5);
     // Another person's limit is separate
     await ins(staffA, "https://push.example.com/ada-phone");
     // New notifications start un-pushed

@@ -3,6 +3,7 @@ import webpush from "web-push";
 import { after } from "next/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { env, serverSecrets } from "@/lib/env";
+import { characterFor } from "@/lib/characters";
 
 // Web Push (VAPID). The public key goes to browsers; the private key stays on the server.
 // Generate once with:  npx web-push generate-vapid-keys
@@ -37,15 +38,15 @@ export interface PushMessage {
   sound?: "default" | "payment";
 }
 
-/** What each device can choose to get ("Staff work / New orders / Payments / Low stock"). */
-export const ALERT_TYPES = ["staff_work", "orders", "payments", "low_stock"] as const;
+/** What each device can choose to get ("Staff work / New orders / Payments / Low stock / Customers"). */
+export const ALERT_TYPES = ["staff_work", "orders", "payments", "low_stock", "customers"] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
 
 type SubRow = { id: string; user_id: string; subscription_json: webpush.PushSubscription; last_active_at: string; alert_types: string[] | null };
 
 /** Devices not used on the site (while signed in) for this long get no pushes and are removed. */
-export const INACTIVE_DAYS = 30;
-export const MAX_DEVICES = 3;
+export const INACTIVE_DAYS = 180;
+export const MAX_DEVICES = 5;
 /** httpOnly cookie naming this browser's push device, so logging out can remove it. */
 export const DEVICE_COOKIE = "ac_push_device";
 
@@ -60,7 +61,7 @@ export async function sendPushToUsers(userIds: string[], msg: PushMessage, type?
   const { data } = await svc.from("push_subscriptions").select("id, user_id, subscription_json, last_active_at, alert_types").in("user_id", [...new Set(userIds)]);
   const cutoff = Date.now() - INACTIVE_DAYS * 86_400_000;
   const all = (data ?? []) as SubRow[];
-  // Auto cleanup: a device nobody has used for 30 days stops getting pushes.
+  // Auto cleanup: a device nobody has used for 6 months stops getting pushes.
   const stale = all.filter((s) => new Date(s.last_active_at).getTime() < cutoff).map((s) => s.id);
   if (stale.length) await svc.from("push_subscriptions").delete().in("id", stale);
   const subs = all.filter((s) => !stale.includes(s.id) && (!type || (s.alert_types ?? [...ALERT_TYPES]).includes(type)));
@@ -70,14 +71,21 @@ export async function sendPushToUsers(userIds: string[], msg: PushMessage, type?
   const used: string[] = [];
   await Promise.all(
     subs.map(async (s) => {
-      try {
-        await webpush.sendNotification(s.subscription_json, payload, { TTL: 60 * 60 * 24, urgency: "high" });
-        sent += 1;
-        used.push(s.id);
-      } catch (e) {
-        const code = (e as { statusCode?: number }).statusCode;
-        if (code === 404 || code === 410) gone.push(s.id);
-        else console.error("[push] send failed", code, (e as Error).message);
+      // The push service (Google/Apple/Mozilla) holds the message for up to 3 days, so a phone
+      // that is off or offline still gets it when it comes back. Temporary errors are retried.
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await webpush.sendNotification(s.subscription_json, payload, { TTL: 60 * 60 * 72, urgency: "high" });
+          sent += 1;
+          used.push(s.id);
+          return;
+        } catch (e) {
+          const code = (e as { statusCode?: number }).statusCode;
+          if (code === 404 || code === 410) return void gone.push(s.id);
+          const temporary = !code || code === 429 || code >= 500;
+          if (!temporary || attempt === 3) return void console.error("[push] send failed", code, (e as Error).message);
+          await new Promise((r) => setTimeout(r, attempt * 700));
+        }
       }
     }),
   );
@@ -117,13 +125,15 @@ export async function dispatchPendingPushes(): Promise<number> {
     .select("id, category, kind, title, message, link");
   for (const a of (alerts ?? []) as { id: string; category: AlertType; kind: string; title: string; message: string; link: string | null }[]) {
     owners ??= await ownerIds();
+    // Haru or Jin announces it (their face is the notification icon).
+    const c = characterFor(a.category, a.kind);
     const r = await sendPushToUsers(owners, {
-      title: a.title,
+      title: `${c.name}: ${a.title}`,
       body: a.message,
       url: a.link ?? "/admin/notifications",
       tag: `alert-${a.id}`,
-      icon: a.category === "payments" ? "/icons/icon-192.png" : "/mascots/girl-face.png",
-      sound: a.kind === "payment_received" ? "payment" : "default",
+      icon: c.face,
+      sound: a.kind === "payment_received" || a.kind === "big_order" || a.kind === "sales_milestone" ? "payment" : "default",
     }, a.category);
     n += r.sent;
   }

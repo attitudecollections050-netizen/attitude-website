@@ -1,6 +1,7 @@
 "use server";
 import { createHash } from "node:crypto";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { schedulePushDispatch } from "@/lib/push";
 import { getCurrentUser } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/env";
 import { clientFingerprint, rateLimit } from "@/lib/rate-limit";
@@ -93,6 +94,7 @@ export async function submitFeedback(input: unknown): Promise<FeedbackResult> {
     console.error("[feedback]", error.message);
     return { ok: false, error: await ft("saveFailed") };
   }
+  schedulePushDispatch(); // ⚠️ Customer Issue / ⭐ New Feedback to the owner's devices
   const published = d.publishConsent && d.kind === "product";
   return { ok: true, verified: Boolean(orderId), message: await ft(published ? "savedPublished" : "saved") };
 }

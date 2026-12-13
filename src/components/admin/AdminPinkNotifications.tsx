@@ -92,9 +92,10 @@ export function AdminPinkNotifications({ orders, withdrawals, staffWork = false 
       channel.on("postgres_changes", { event: "INSERT", schema: "public", table: "admin_alerts" }, (payload) => {
         const al = payload.new as { id: string; category: string; kind: string; title: string; message: string; link: string | null };
         if (al.kind === "order_new" && orders) return;
+        if (al.kind === "withdrawal_request" && withdrawals) return; // already shown by the withdrawals feed
         push({
           id: `alert-${al.id}`,
-          kind: al.category === "payments" ? "payment" : al.category === "low_stock" ? "stock" : "order",
+          kind: al.kind === "withdrawal_request" ? "withdrawal" : al.category === "payments" ? "payment" : al.category === "low_stock" ? "stock" : al.category === "staff_work" ? "work" : "order",
           title: al.title,
           body: al.message,
           href: al.link ?? "/admin/notifications",

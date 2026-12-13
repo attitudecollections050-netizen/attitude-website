@@ -110,6 +110,88 @@ run("database: business alerts (orders, payments, transfers, low stock) + per-de
     expect((await alerts()).length).toBe(c2);
   });
 
+  it("🏆 an order of ₦200,000+ gets its own alert (NGN only)", async () => {
+    const before = (await alerts()).length;
+    await newOrder("Small Spender", 19999900);
+    expect((await alerts()).filter((a) => a.kind === "big_order").length).toBe(0);
+    const o = await newOrder("Big Spender", 25000000);
+    const big = (await alerts()).find((a) => a.kind === "big_order");
+    expect(big).toEqual({ kind: "big_order", category: "orders", title: "🏆 ₦200k+ Order!", message: `${o.order_number} - ₦250,000 - Big Spender broke ₦200,000! Tap to view.`, link: `/admin/orders/${o.id}` });
+    expect((await alerts()).length).toBe(before + 3); // 2 × New Order + 1 × big order
+  });
+
+  it("💜 a staff payment request and 🆕 a product added by staff alert the owner (owner's own products don't)", async () => {
+    await db.query(`insert into staff_payments (staff_id, amount, type, status, bank_name, account_number) values ($1, 5000, 'withdrawal', 'pending', 'GTBank', '0123456789')`, [staff]);
+    expect(await latest()).toEqual({ kind: "withdrawal_request", category: "payments", title: "💜 Payment Request: ₦5,000", message: "Ada is asking to be paid ₦5,000 to GTBank · 0123456789. Tap to review.", link: "/admin/staff" });
+    const count = (await alerts()).length;
+    await db.query(`insert into staff_payments (staff_id, amount, type, status, confirmed_at) values ($1, 25, 'bonus', 'confirmed', now())`, [staff]);
+    expect((await alerts()).length).toBe(count); // bonuses aren't requests
+    const cat = (await db.query(`select id from categories limit 1`)).rows[0].id;
+    const add = (who: string, slug: string) =>
+      as(db, user(who), () => db.query(`insert into products (name, slug, description, category_id, price, status) values ('Lilac Two-Piece', $1, '', $2, 100000, 'draft') returning id`, [slug, cat]));
+    const p = (await add(staff, "alert-staff-product")).rows[0].id;
+    expect(await latest()).toMatchObject({ kind: "product_added", category: "staff_work", title: "🆕 Product Added", link: `/admin/products/${p}` });
+    expect((await latest()).message).toMatch(/added “Lilac Two-Piece”/);
+    const c2 = (await alerts()).length;
+    await add(owner, "alert-owner-product");
+    expect((await alerts()).length).toBe(c2);
+  });
+
+  it("🚀 sales milestones: once each when VERIFIED sales cross them; owner can add, reset and remove", async () => {
+    const ms = async () => (await db.query(`select amount::bigint::text a, reached_at is not null r from sales_milestones order by amount`)).rows;
+    expect((await ms()).map((m) => m.a)).toEqual(["20000000", "50000000", "100000000", "200000000"]);
+    const milestoneAlerts = async () => (await alerts()).filter((a) => a.kind === "sales_milestone");
+    const pay = async (total: number) => {
+      const o = await newOrder("Milestone Buyer", total);
+      await db.query(`update orders set payment_status = 'paid', status = 'paid', paid_at = now() where id = $1`, [o.id]);
+      return o;
+    };
+    const base = Number((await db.query(`select verified_sales_total() t`)).rows[0].t);
+    // Unpaid orders never count, however big.
+    await newOrder("Not Paid", 90000000);
+    expect(await milestoneAlerts()).toHaveLength(0);
+    await pay(20000000 - base); // exactly ₦200,000 verified
+    expect(await milestoneAlerts()).toEqual([expect.objectContaining({ category: "payments", title: "🚀 Sales crossed ₦200,000!", message: "Your verified sales are now ₦200,000. Attitude Collections is growing! 🔥", link: "/admin/analytics" })]);
+    await pay(1000); // still past ₦200k: no repeat
+    expect(await milestoneAlerts()).toHaveLength(1);
+    await pay(81000000); // jumps past ₦500k and ₦1m at once: one alert each
+    expect((await milestoneAlerts()).map((a) => a.title).sort()).toEqual(["🚀 Sales crossed ₦1,000,000!", "🚀 Sales crossed ₦200,000!", "🚀 Sales crossed ₦500,000!"]);
+    // Only the owner manages milestones.
+    await expect(as(db, user(staff), () => db.query(`select add_sales_milestone(5000000)`))).rejects.toThrow(/forbidden/);
+    await expect(as(db, user(staff), () => db.query(`update sales_milestones set reached_at = null returning amount`))).resolves.toMatchObject({ rowCount: 0 });
+    expect((await as(db, user(staff), () => db.query(`select * from sales_milestones`))).rowCount).toBe(0);
+    await expect(as(db, user(customer), () => db.query(`select verified_sales_total()`))).rejects.toThrow();
+    await expect(as(db, user(customer), () => db.query(`select owner_sales_total()`))).rejects.toThrow(/forbidden/);
+    expect(Number((await as(db, user(owner), () => db.query(`select owner_sales_total() t`))).rows[0].t)).toBeGreaterThan(0);
+    await as(db, user(owner), () => db.query(`select add_sales_milestone(1500000)`)); // ₦1.5m custom
+    await as(db, user(owner), () => db.query(`select add_sales_milestone(100000)`)); // already passed: reached quietly
+    expect((await ms()).find((m) => m.a === "10000000")?.r).toBe(true);
+    const n = (await milestoneAlerts()).length;
+    await pay(60000000); // crosses ₦1.5m
+    expect((await milestoneAlerts()).length).toBe(n + 1);
+    // Reset → alerts again on the next verified payment.
+    await as(db, user(owner), () => db.query(`select reset_sales_milestone(20000000)`));
+    await pay(1000);
+    expect((await milestoneAlerts()).filter((a) => a.title === "🚀 Sales crossed ₦200,000!")).toHaveLength(2);
+    await as(db, user(owner), () => db.query(`select remove_sales_milestone(200000000)`));
+    expect((await ms()).some((m) => m.a === "200000000")).toBe(false);
+  });
+
+  it("customers: ✉️ messages, ⚠️ issues (negative feedback), ⭐ feedback, 👋 sign-ups; spam never alerts", async () => {
+    await db.query(`insert into contact_messages (name, email, order_number, subject, message) values ('Amaka', 'a@example.com', 'AC-1025', 'Wrong size', 'I got a size M instead of L')`);
+    expect(await latest()).toEqual({ kind: "customer_message", category: "customers", title: "✉️ New Customer Message", message: "Amaka (order AC-1025): Wrong size - I got a size M instead of L", link: "/admin/messages" });
+    await db.query(`insert into feedback (kind, rating, sentiment, comment, source) values ('site', 1, 'negative', 'Checkout keeps failing', 'form')`);
+    expect(await latest()).toEqual({ kind: "customer_issue", category: "customers", title: "⚠️ Customer Issue", message: "Unhappy site feedback (1★): Checkout keeps failing. Tap to respond.", link: "/admin/feedback" });
+    await db.query(`insert into feedback (kind, rating, sentiment, comment, source) values ('site', 5, 'positive', 'Love it', 'form')`);
+    expect(await latest()).toMatchObject({ kind: "feedback_new", title: "⭐ New Feedback", message: "New site feedback (5★): Love it" });
+    const c = (await alerts()).length;
+    await db.query(`insert into feedback (kind, rating, sentiment, comment, source, flag) values ('site', 1, 'negative', 'buy crypto', 'form', 'spam')`);
+    expect((await alerts()).length).toBe(c);
+    await createUser(db, "newbie@example.com");
+    expect(await latest()).toMatchObject({ kind: "new_customer", category: "customers", title: "👋 New Customer", link: "/admin/customers" });
+    expect((await latest()).message).toMatch(/newbie@example\.com\) just joined/);
+  });
+
   it("only the owner can read alerts; nobody can write them", async () => {
     expect((await as(db, user(owner), () => db.query(`select * from admin_alerts`))).rowCount).toBeGreaterThan(5);
     expect((await as(db, user(staff), () => db.query(`select * from admin_alerts`))).rowCount).toBe(0);
@@ -120,7 +202,7 @@ run("database: business alerts (orders, payments, transfers, low stock) + per-de
 
   it("each device chooses its alerts (all on by default); only its owner can change them", async () => {
     const dev = (await as(db, user(owner), () => db.query(`insert into push_subscriptions (user_id, endpoint, subscription_json, device_name) values ($1, 'https://push.example.com/o1', '{}', 'Chrome on Mac') returning id, alert_types`, [owner]))).rows[0];
-    expect(dev.alert_types).toEqual(["staff_work", "orders", "payments", "low_stock"]);
+    expect(dev.alert_types).toEqual(["staff_work", "orders", "payments", "low_stock", "customers"]);
     const set = await as(db, user(owner), () => db.query(`select set_push_alert_types($1, $2::text[]) as t`, [dev.id, ["payments", "orders"]]));
     expect(set.rows[0].t).toEqual(["orders", "payments"]);
     await expect(as(db, user(owner), () => db.query(`select set_push_alert_types($1, $2::text[])`, [dev.id, ["spam"]]))).rejects.toThrow(/invalid_alert_types/);
