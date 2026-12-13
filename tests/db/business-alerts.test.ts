@@ -137,6 +137,46 @@ run("database: business alerts (orders, payments, transfers, low stock) + per-de
     expect((await alerts()).length).toBe(c2);
   });
 
+  it("🚀 sales milestones: once each when VERIFIED sales cross them; owner can add, reset and remove", async () => {
+    const ms = async () => (await db.query(`select amount::bigint::text a, reached_at is not null r from sales_milestones order by amount`)).rows;
+    expect((await ms()).map((m) => m.a)).toEqual(["20000000", "50000000", "100000000", "200000000"]);
+    const milestoneAlerts = async () => (await alerts()).filter((a) => a.kind === "sales_milestone");
+    const pay = async (total: number) => {
+      const o = await newOrder("Milestone Buyer", total);
+      await db.query(`update orders set payment_status = 'paid', status = 'paid', paid_at = now() where id = $1`, [o.id]);
+      return o;
+    };
+    const base = Number((await db.query(`select verified_sales_total() t`)).rows[0].t);
+    // Unpaid orders never count, however big.
+    await newOrder("Not Paid", 90000000);
+    expect(await milestoneAlerts()).toHaveLength(0);
+    await pay(20000000 - base); // exactly ₦200,000 verified
+    expect(await milestoneAlerts()).toEqual([expect.objectContaining({ category: "payments", title: "🚀 Sales crossed ₦200,000!", message: "Your verified sales are now ₦200,000. Attitude Collections is growing! 🔥", link: "/admin/analytics" })]);
+    await pay(1000); // still past ₦200k: no repeat
+    expect(await milestoneAlerts()).toHaveLength(1);
+    await pay(81000000); // jumps past ₦500k and ₦1m at once: one alert each
+    expect((await milestoneAlerts()).map((a) => a.title).sort()).toEqual(["🚀 Sales crossed ₦1,000,000!", "🚀 Sales crossed ₦200,000!", "🚀 Sales crossed ₦500,000!"]);
+    // Only the owner manages milestones.
+    await expect(as(db, user(staff), () => db.query(`select add_sales_milestone(5000000)`))).rejects.toThrow(/forbidden/);
+    await expect(as(db, user(staff), () => db.query(`update sales_milestones set reached_at = null returning amount`))).resolves.toMatchObject({ rowCount: 0 });
+    expect((await as(db, user(staff), () => db.query(`select * from sales_milestones`))).rowCount).toBe(0);
+    await expect(as(db, user(customer), () => db.query(`select verified_sales_total()`))).rejects.toThrow();
+    await expect(as(db, user(customer), () => db.query(`select owner_sales_total()`))).rejects.toThrow(/forbidden/);
+    expect(Number((await as(db, user(owner), () => db.query(`select owner_sales_total() t`))).rows[0].t)).toBeGreaterThan(0);
+    await as(db, user(owner), () => db.query(`select add_sales_milestone(1500000)`)); // ₦1.5m custom
+    await as(db, user(owner), () => db.query(`select add_sales_milestone(100000)`)); // already passed: reached quietly
+    expect((await ms()).find((m) => m.a === "10000000")?.r).toBe(true);
+    const n = (await milestoneAlerts()).length;
+    await pay(60000000); // crosses ₦1.5m
+    expect((await milestoneAlerts()).length).toBe(n + 1);
+    // Reset → alerts again on the next verified payment.
+    await as(db, user(owner), () => db.query(`select reset_sales_milestone(20000000)`));
+    await pay(1000);
+    expect((await milestoneAlerts()).filter((a) => a.title === "🚀 Sales crossed ₦200,000!")).toHaveLength(2);
+    await as(db, user(owner), () => db.query(`select remove_sales_milestone(200000000)`));
+    expect((await ms()).some((m) => m.a === "200000000")).toBe(false);
+  });
+
   it("only the owner can read alerts; nobody can write them", async () => {
     expect((await as(db, user(owner), () => db.query(`select * from admin_alerts`))).rowCount).toBeGreaterThan(5);
     expect((await as(db, user(staff), () => db.query(`select * from admin_alerts`))).rowCount).toBe(0);

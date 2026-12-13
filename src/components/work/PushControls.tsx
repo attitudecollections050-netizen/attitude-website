@@ -186,7 +186,7 @@ export function PushControls({ who }: { who: "admin" | "staff" }) {
             className="inline-flex items-center gap-1.5 rounded-full bg-[#E94E8A] px-5 py-2.5 text-sm font-bold text-white shadow-[4px_4px_0_#9D174D] disabled:opacity-50"
             data-testid="push-enable"
           >
-            <BellRing className="size-4" aria-hidden /> {busy === "enable" ? "Turning on…" : "Enable Push Notifications"}
+            <BellRing className="size-4" aria-hidden /> {busy === "enable" ? "Turning on…" : "Enable AI Notifications"}
           </button>
         )}
       </div>
@@ -199,7 +199,7 @@ export function PushControls({ who }: { who: "admin" | "staff" }) {
 const ALERTS = [
   { key: "staff_work", label: "Staff work + products added" },
   { key: "orders", label: "New Orders (+ ₦200k orders)" },
-  { key: "payments", label: "Payments, bank transfers, staff payment requests" },
+  { key: "payments", label: "Payments, bank transfers, payment requests, sales milestones" },
   { key: "low_stock", label: "Low stock" },
 ] as const;
 type AlertKey = (typeof ALERTS)[number]["key"];
