@@ -38,8 +38,8 @@ export interface PushMessage {
   sound?: "default" | "payment";
 }
 
-/** What each device can choose to get ("Staff work / New orders / Payments / Low stock"). */
-export const ALERT_TYPES = ["staff_work", "orders", "payments", "low_stock"] as const;
+/** What each device can choose to get ("Staff work / New orders / Payments / Low stock / Customers"). */
+export const ALERT_TYPES = ["staff_work", "orders", "payments", "low_stock", "customers"] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
 
 type SubRow = { id: string; user_id: string; subscription_json: webpush.PushSubscription; last_active_at: string; alert_types: string[] | null };

@@ -1,6 +1,7 @@
 "use server";
 import { z } from "zod";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { schedulePushDispatch } from "@/lib/push";
 import { isSupabaseConfigured } from "@/lib/env";
 import { rateLimit } from "@/lib/rate-limit";
 import { contactSchema, emailSchema, fieldErrors } from "@/lib/validation";
@@ -46,6 +47,7 @@ export async function submitContact(_prev: FormState, formData: FormData): Promi
     console.error("[contact]", error.message);
     return { ok: false, message: await fm("sendFailed") };
   }
+  schedulePushDispatch(); // ✉️ New Customer Message to the owner's devices
   const settings = await getSettings();
   if (settings.store.support_email) {
     await sendEmail({

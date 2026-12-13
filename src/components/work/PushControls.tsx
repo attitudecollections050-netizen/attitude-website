@@ -153,7 +153,7 @@ export function PushControls({ who }: { who: "admin" | "staff" }) {
           <p className="font-display text-lg font-semibold text-[#C2185B]">Push notifications on this phone or laptop</p>
           <p className="mt-0.5 text-sm text-black/60">
             {who === "admin"
-              ? "Get new orders, ₦200k+ orders, payments, bank transfers, staff payment requests, products added, low stock and staff work on your phone or computer, even when the site is closed. Turn it on once on each device (phone, laptop, PC)."
+              ? "Get new orders, ₦200k+ orders, payments, bank transfers, staff payment requests, products added, customer messages and issues, new customers, low stock and staff work on your phone or computer, even when the site is closed. Turn it on once on each device (phone, laptop, PC)."
               : "Get Haru's messages (ratings, bonuses) even when the site is closed. Turn it on once on each device."}
           </p>
         </div>
@@ -201,6 +201,7 @@ const ALERTS = [
   { key: "orders", label: "New Orders (+ ₦200k orders)" },
   { key: "payments", label: "Payments, bank transfers, payment requests, sales milestones" },
   { key: "low_stock", label: "Low stock" },
+  { key: "customers", label: "Customers: messages, issues, feedback, sign-ups" },
 ] as const;
 type AlertKey = (typeof ALERTS)[number]["key"];
 

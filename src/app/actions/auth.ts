@@ -2,7 +2,7 @@
 import { restoreProfilePreferences } from "./preferences";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
-import { DEVICE_COOKIE, revokeAllDevices, revokeDevice } from "@/lib/push";
+import { DEVICE_COOKIE, revokeAllDevices, revokeDevice, schedulePushDispatch } from "@/lib/push";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { env, isSupabaseConfigured } from "@/lib/env";
@@ -58,6 +58,7 @@ export async function signUp(_prev: AuthState, formData: FormData): Promise<Auth
     password: parsed.data.password,
     options: { data: { full_name: parsed.data.full_name }, emailRedirectTo: `${env.siteUrl}/auth/confirm?next=${encodeURIComponent(next)}` },
   });
+  if (!error) schedulePushDispatch(); // 👋 New Customer to the owner's devices
   if (error) {
     return { ok: false, message: error.code === "weak_password" ? await am("weakPassword") : await am("createFailed") };
   }

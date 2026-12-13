@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
-import { DEVICE_COOKIE, revokeDevice, setDeviceAlertTypes } from "@/lib/push";
+import { ALERT_TYPES, DEVICE_COOKIE, revokeDevice, setDeviceAlertTypes } from "@/lib/push";
 
 /** DELETE /api/push/devices/:id — Revoke: that device stops getting your push notifications. */
 export async function DELETE(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -18,7 +18,7 @@ export async function DELETE(request: NextRequest, ctx: { params: Promise<{ id: 
   return res;
 }
 
-const types = z.array(z.enum(["staff_work", "orders", "payments", "low_stock"])).max(4);
+const types = z.array(z.enum(ALERT_TYPES)).max(ALERT_TYPES.length);
 
 /** PATCH /api/push/devices/:id { alert_types } — which alerts this device gets. */
 export async function PATCH(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {

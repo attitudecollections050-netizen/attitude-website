@@ -1,6 +1,6 @@
 /**
  * The store's two assistants announce business alerts:
- *   Haru (girl): new orders, deliveries, low stock, staff work and products
+ *   Haru (girl): new orders, deliveries, low stock, staff work, products and customers
  *   Jin (boy)  : money — payments, bank transfers, staff payment requests, sales milestones
  */
 export interface Character {

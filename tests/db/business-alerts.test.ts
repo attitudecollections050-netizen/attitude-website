@@ -177,6 +177,21 @@ run("database: business alerts (orders, payments, transfers, low stock) + per-de
     expect((await ms()).some((m) => m.a === "200000000")).toBe(false);
   });
 
+  it("customers: ✉️ messages, ⚠️ issues (negative feedback), ⭐ feedback, 👋 sign-ups; spam never alerts", async () => {
+    await db.query(`insert into contact_messages (name, email, order_number, subject, message) values ('Amaka', 'a@example.com', 'AC-1025', 'Wrong size', 'I got a size M instead of L')`);
+    expect(await latest()).toEqual({ kind: "customer_message", category: "customers", title: "✉️ New Customer Message", message: "Amaka (order AC-1025): Wrong size - I got a size M instead of L", link: "/admin/messages" });
+    await db.query(`insert into feedback (kind, rating, sentiment, comment, source) values ('site', 1, 'negative', 'Checkout keeps failing', 'form')`);
+    expect(await latest()).toEqual({ kind: "customer_issue", category: "customers", title: "⚠️ Customer Issue", message: "Unhappy site feedback (1★): Checkout keeps failing. Tap to respond.", link: "/admin/feedback" });
+    await db.query(`insert into feedback (kind, rating, sentiment, comment, source) values ('site', 5, 'positive', 'Love it', 'form')`);
+    expect(await latest()).toMatchObject({ kind: "feedback_new", title: "⭐ New Feedback", message: "New site feedback (5★): Love it" });
+    const c = (await alerts()).length;
+    await db.query(`insert into feedback (kind, rating, sentiment, comment, source, flag) values ('site', 1, 'negative', 'buy crypto', 'form', 'spam')`);
+    expect((await alerts()).length).toBe(c);
+    await createUser(db, "newbie@example.com");
+    expect(await latest()).toMatchObject({ kind: "new_customer", category: "customers", title: "👋 New Customer", link: "/admin/customers" });
+    expect((await latest()).message).toMatch(/newbie@example\.com\) just joined/);
+  });
+
   it("only the owner can read alerts; nobody can write them", async () => {
     expect((await as(db, user(owner), () => db.query(`select * from admin_alerts`))).rowCount).toBeGreaterThan(5);
     expect((await as(db, user(staff), () => db.query(`select * from admin_alerts`))).rowCount).toBe(0);
@@ -187,7 +202,7 @@ run("database: business alerts (orders, payments, transfers, low stock) + per-de
 
   it("each device chooses its alerts (all on by default); only its owner can change them", async () => {
     const dev = (await as(db, user(owner), () => db.query(`insert into push_subscriptions (user_id, endpoint, subscription_json, device_name) values ($1, 'https://push.example.com/o1', '{}', 'Chrome on Mac') returning id, alert_types`, [owner]))).rows[0];
-    expect(dev.alert_types).toEqual(["staff_work", "orders", "payments", "low_stock"]);
+    expect(dev.alert_types).toEqual(["staff_work", "orders", "payments", "low_stock", "customers"]);
     const set = await as(db, user(owner), () => db.query(`select set_push_alert_types($1, $2::text[]) as t`, [dev.id, ["payments", "orders"]]));
     expect(set.rows[0].t).toEqual(["orders", "payments"]);
     await expect(as(db, user(owner), () => db.query(`select set_push_alert_types($1, $2::text[])`, [dev.id, ["spam"]]))).rejects.toThrow(/invalid_alert_types/);
