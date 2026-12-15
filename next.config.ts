@@ -23,6 +23,10 @@ const nextConfig: NextConfig = {
     },
   },
   images: {
+    // Photos are served as they are, straight from Supabase Storage (they're already small,
+    // ~150 KB). Vercel's image optimiser is a metered service: once its monthly allowance is
+    // used up it answers "402 payment required" and new product photos stop showing.
+    unoptimized: true,
     formats: ["image/avif", "image/webp"],
     // Only for running the store against a Supabase on this machine (never set in production).
     ...(process.env.ALLOW_LOCAL_IMAGES === "1" ? { dangerouslyAllowLocalIP: true } : {}),
