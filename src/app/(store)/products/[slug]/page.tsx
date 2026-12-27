@@ -30,9 +30,16 @@ export async function generateMetadata({ params }: PageProps<"/products/[slug]">
     openGraph: {
       title: `${product.name} | Attitude Collections`,
       description,
-      images: product.images.slice(0, 1).map((i) => ({ url: i.url, alt: i.alt || product.name })),
+      // Facebook/Instagram/Meta ads show this picture for a shared link. Prefer a JPG/PNG photo
+      // (WebP isn't accepted everywhere), else the first photo, else the store's share banner.
+      images: [shareImage(product.images, product.name)],
     },
   };
+}
+
+function shareImage(images: { url: string; alt?: string | null }[], name: string) {
+  const pick = images.find((i) => /\.(jpe?g|png)(\?|$)/i.test(i.url)) ?? images[0];
+  return pick ? { url: pick.url, alt: pick.alt || name } : { url: "/og-image.jpg", width: 1200, height: 630, alt: name };
 }
 
 export default async function ProductPage({ params }: PageProps<"/products/[slug]">) {

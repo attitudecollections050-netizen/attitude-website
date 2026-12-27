@@ -20,6 +20,9 @@ const manrope = Manrope({
   display: "swap",
 });
 
+/** 1200×630 share banner (logo, tagline and product photos) in /public. */
+const SHARE_IMAGE = { url: "/og-image.jpg", width: 1200, height: 630, alt: "Attitude Collections: clothing, sneakers and bags" };
+
 export const metadata: Metadata = {
   metadataBase: new URL(env.siteUrl),
   title: {
@@ -36,8 +39,11 @@ export const metadata: Metadata = {
     description: "Statement clothing, shoes, sneakers and bags for men and women.",
     url: env.siteUrl,
     locale: "en_NG",
+    // The picture Facebook, Instagram, WhatsApp and Meta ads show for a shared link. Without
+    // it they guess and pick the logo. Product pages use their own product photo instead.
+    images: [SHARE_IMAGE],
   },
-  twitter: { card: "summary_large_image" },
+  twitter: { card: "summary_large_image", images: [SHARE_IMAGE.url] },
 };
 
 export const viewport: Viewport = {
