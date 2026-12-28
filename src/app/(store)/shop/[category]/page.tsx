@@ -14,7 +14,7 @@ export async function generateMetadata({ params }: PageProps<"/shop/[category]">
     title: top.name,
     description: top.description ?? t("shopCategoryMeta", { name: top.name }),
     alternates: { canonical: top.href },
-    openGraph: { title: `${top.name} | Attitude Collections`, images: [top.image_url ?? "/og-image.jpg?v=3"] },
+    openGraph: { title: `${top.name} | Attitude Collections`, images: [top.image_url ?? "/og-image.jpg?v=4"] },
   };
 }
 
