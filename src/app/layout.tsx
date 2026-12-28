@@ -21,7 +21,7 @@ const manrope = Manrope({
 });
 
 /** 1200×630 share banner (logo, tagline and product photos) in /public. */
-const SHARE_IMAGE = { url: "/og-image.jpg", width: 1200, height: 630, alt: "Attitude Collections: clothing, sneakers and bags" };
+const SHARE_IMAGE = { url: "/og-image.jpg?v=2", width: 1200, height: 630, alt: "Attitude Collections: clothing, sneakers and bags" };
 
 export const metadata: Metadata = {
   metadataBase: new URL(env.siteUrl),
