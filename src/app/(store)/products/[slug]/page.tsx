@@ -39,7 +39,7 @@ export async function generateMetadata({ params }: PageProps<"/products/[slug]">
 
 function shareImage(images: { url: string; alt?: string | null }[], name: string) {
   const pick = images.find((i) => /\.(jpe?g|png)(\?|$)/i.test(i.url)) ?? images[0];
-  return pick ? { url: pick.url, alt: pick.alt || name } : { url: "/og-image.jpg?v=2", width: 1200, height: 630, alt: name };
+  return pick ? { url: pick.url, alt: pick.alt || name } : { url: "/og-image.jpg?v=3", width: 1200, height: 630, alt: name };
 }
 
 export default async function ProductPage({ params }: PageProps<"/products/[slug]">) {
